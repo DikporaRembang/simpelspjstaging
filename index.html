@@ -2207,7 +2207,7 @@ body[data-role] .content .spj-simple-details pre{white-space:pre-wrap;max-height
 const V10_VERSION = 'SIMPEL-SPJ-RELEASE-1.0-CANDIDATE';
 
 const FRONTEND_BUILD_ID = 'SIMPEL_SPJ_QA38_4_3_DASHBOARD_INTEGRATION';
-  const API_URL = 'https://script.google.com/macros/s/AKfycbzmlLJqZwDAy4UA_8IK8F3DWBodYlM6tKiRppPVCk9P11YMZ-kC0kYYeESL_fG7gUIV/exec';
+  const API_URL = 'https://script.google.com/macros/s/AKfycbyWvJXKr1QZ1zwbeJDoULTUihycj1771SsDlGFy8jnuF4i3DsEbHXlcJU48VDAg17fqDA/exec';
 
 
 // 1. DEKLARASIKAN ROLE_MENUS DI SINI (PALING ATAS)
@@ -2777,44 +2777,19 @@ initSecureCaptcha();
 
 async function doLogin(e){
   e.preventDefault();
-
-  // Ambil elemen form secara langsung.
-  // Jangan menggunakan e.currentTarget karena handler
-  // dapat dipanggil melalui delegated listener pada document.
-  const form = document.getElementById('loginForm');
-
-  if (!form) {
-    console.error('[LOGIN] Elemen #loginForm tidak ditemukan.');
-    $('#authMsg').innerHTML = msg('Form login tidak ditemukan. Muat ulang halaman.');
-    return;
-  }
-
-  const submit = form.querySelector('button[type="submit"]');
-  // Guard di browser: satu formulir login hanya boleh memiliki satu request aktif.
-  if(window._simpelLoginInFlight)return;
   if($('#captchaInput').value !== 'verified' || !state.loginChallengeQA25){
     $('#authMsg').innerHTML=msg('Lakukan verifikasi keamanan terlebih dahulu.');
     $('#captchaInput').value='';
     document.getElementById('secureCaptchaLogo')?.focus();
     return;
   }
-  window._simpelLoginInFlight=true;
-  const originalText=submit?.textContent||'Masuk SIMPEL SPJ';
-  if(submit){
-    submit.disabled=true;
-    submit.setAttribute('aria-busy','true');
-    submit.textContent='Sedang masuk…';
-  }
-  form?.classList.add('login-submitting');
-  const username=$('#username')?.value.trim()||'';
-  const password=$('#password')?.value||'';
   try{
     const proof=state.loginChallengeQA25;
     state.loginChallengeQA25=null;
     $('#captchaInput').value='';
     const r=await api('login',{
-      username,
-      password,
+      username:$('#username').value.trim(),
+      password:$('#password').value,
       challenge_id:proof.challenge_id,
       proof_counter:proof.proof_counter
     });
@@ -2832,34 +2807,7 @@ async function doLogin(e){
     await startApp();
     startSessionHeartbeat();
     await welcomePromise;
-  }catch(err){
-    const authMsg=$('#authMsg');
-    if(authMsg)authMsg.innerHTML=msg(errorText(err));
-    // Challenge bersifat sekali pakai; pengguna perlu melakukan verifikasi lagi
-    // setelah login gagal, tetapi tombol kembali aktif.
-    state.loginChallengeQA25=null;
-    const captcha=$('#captchaInput');
-    if(captcha)captcha.value='';
-    const captchaButton=$('#secureCaptchaLogo');
-    if(captchaButton){
-      captchaButton.classList.remove('checked');
-      captchaButton.setAttribute('aria-pressed','false');
-      const status=$('#secureCaptchaStatus');
-      if(status)status.textContent='Silakan verifikasi keamanan kembali';
-      const action=captchaButton.querySelector('.secure-check-action');
-      if(action)action.textContent='Verifikasi';
-    }
-  }finally{
-    window._simpelLoginInFlight=false;
-    // startApp mengganti tampilan saat berhasil; pulihkan tombol hanya bila
-    // formulir login masih terpasang (misalnya ketika autentikasi gagal).
-    if(submit&&document.contains(submit)){
-      submit.disabled=false;
-      submit.removeAttribute('aria-busy');
-      submit.textContent=originalText;
-    }
-    if(form&&document.contains(form))form.classList.remove('login-submitting');
-  }
+  }catch(err){$('#authMsg').innerHTML=msg(errorText(err));}
 }
 
 window.showRegisterView = function(e) {
@@ -2953,14 +2901,13 @@ window.showRegisterView = function(e) {
 
             <div class="field" id="fieldNipGroup" style="display:none">
               <label>NIP / ID Pengawas</label>
-              <input id="regNip" inputmode="numeric" maxlength="18" pattern="[0-9]{18}" autocomplete="off" placeholder="Masukkan 18 digit NIP" oninput="syncPengawasUsername(this.value); lookupPengawasByNip(this.value)" onblur="loadPublicRegistrationWindow()">
+              <input id="regNip" placeholder="Contoh: 196611061986081001" oninput="syncPengawasUsername(this.value)" onblur="loadPublicRegistrationWindow()">
               <small class="muted">Username login akan terisi otomatis dari NIP/ID.</small>
             </div>
 
             <div class="field" id="fieldNamaPengawasGroup" style="display:none">
-              <label>Nama Lengkap & Gelar Pengawas (Otomatis dari Master DINAS)</label>
-              <input id="regNamaPengawas" placeholder="Masukkan NIP untuk memuat nama resmi" readonly aria-readonly="true" autocomplete="off">
-              <small id="regNamaPengawasStatus" class="muted">Nama akan terisi otomatis setelah NIP cocok dengan Master Pengawas DINAS.</small>
+              <label>Nama Lengkap & Gelar Pengawas</label>
+              <input id="regNamaPengawas" placeholder="Contoh: Drs. Ahmad, M.Pd.">
             </div>
 
             <div class="field">
@@ -3010,10 +2957,6 @@ window.showRegisterView = function(e) {
 
     const msgBox = $('#regMsg');
     const submitBtn = document.querySelector('#registerForm button[type="submit"]');
-    if(roleVal === 'PENGAWAS' && window._pengawasIdentityVerified !== true) {
-      msgBox.innerHTML = msg('NIP belum berhasil diverifikasi dengan Master Pengawas DINAS. Periksa kembali NIP.', 'error');
-      return;
-    }
     if(submitBtn?.dataset.scheduleLocked==='1') return;
     if(submitBtn?.disabled) return;
     if(submitBtn){
@@ -3099,44 +3042,6 @@ window.loadPublicRegistrationWindow = async function(){
   }
 };
 
-window._pengawasIdentityVerified = false;
-window._pengawasLookupRequest = 0;
-window.lookupPengawasByNip = async function(value) {
-  const nip = String(value || '').replace(/\D/g,'').slice(0,18);
-  const nameField = $('#regNamaPengawas');
-  const status = $('#regNamaPengawasStatus');
-  const submitBtn = document.querySelector('#registerForm button[type="submit"]');
-  window._pengawasIdentityVerified = false;
-  if(nameField) nameField.value = '';
-  if(status) status.textContent = nip.length === 18
-    ? 'Memeriksa NIP pada Master Pengawas DINAS...'
-    : 'Masukkan 18 digit NIP. Nama akan dimuat otomatis dari Master DINAS.';
-  if(nip.length !== 18) return;
-  const requestId = ++window._pengawasLookupRequest;
-  try {
-    const response = await api('getPublicPengawasByNip', {nip:nip});
-    if(requestId !== window._pengawasLookupRequest) return;
-    const data = response?.data || {};
-    if(!response?.success || !data.found || !data.nama_pengawas) {
-      if(status) status.textContent = data.message || 'NIP tidak ditemukan sebagai Pengawas AKTIF pada Master DINAS.';
-      if(submitBtn && $('#regRole')?.value === 'PENGAWAS') {
-        submitBtn.disabled = true;
-        submitBtn.dataset.scheduleLocked = '1';
-        submitBtn.textContent = 'NIP Belum Terverifikasi';
-      }
-      return;
-    }
-    if(nameField) nameField.value = data.nama_pengawas;
-    window._pengawasIdentityVerified = true;
-    if(status) status.textContent = 'Identitas terverifikasi dari Master DINAS.';
-    // Re-evaluate registration schedule after identity lookup.
-    await loadPublicRegistrationWindow();
-  } catch(error) {
-    if(requestId !== window._pengawasLookupRequest) return;
-    if(status) status.textContent = 'Verifikasi NIP gagal: ' + errorText(error);
-  }
-};
-
 window.syncPengawasUsername = function(val) {
   const usernameField = $('#regUsername');
   if(usernameField) {
@@ -3184,17 +3089,7 @@ window.toggleRegisterFields = function() {
     if(schoolOfficialsGroup) schoolOfficialsGroup.style.display = 'none';
     
     if(inpNamaSekolah) inpNamaSekolah.required = false;
-    if(inpNamaPengawas) {
-      inpNamaPengawas.required = true;
-      inpNamaPengawas.readOnly = true;
-      inpNamaPengawas.setAttribute('aria-readonly','true');
-      inpNamaPengawas.style.background = '#f1f5f9';
-      inpNamaPengawas.style.cursor = 'not-allowed';
-      inpNamaPengawas.value = '';
-    }
-    window._pengawasIdentityVerified = false;
-    const pengawasStatus = $('#regNamaPengawasStatus');
-    if(pengawasStatus) pengawasStatus.textContent = 'Nama akan terisi otomatis setelah NIP cocok dengan Master Pengawas DINAS.';
+    if(inpNamaPengawas) inpNamaPengawas.required = true;
     officialInputs.forEach(el=>el.required=false);
 
     if(labelUser) labelUser.textContent = 'Username Login Pengawas (Sinkron NIP)';
@@ -3204,10 +3099,6 @@ window.toggleRegisterFields = function() {
       inpUsername.style.cursor = 'not-allowed';
       inpUsername.value = $('#regNip')?.value.trim() || '';
     }
-  }
-  if(roleVal === 'PENGAWAS') {
-    const nipValue = $('#regNip')?.value || '';
-    if(nipValue.length === 18) lookupPengawasByNip(nipValue);
   }
   loadPublicRegistrationWindow();
 };
@@ -4041,16 +3932,23 @@ async function ensureMasters(){
 }
 
 let cachedPeriodeList = [];
+let cachedPeriodeConfig = null;
 let isPeriodeFetching_ = false;
 
 async function ensurePeriodeMaster(force = false) {
-  // Jika list periode sudah ada dan tidak dipaksa (force), kembalikan langsung dari memori
-  if(!force && cachedPeriodeList && cachedPeriodeList.length > 0) {
+  // Master periode dan metadata frekuensi/tahun/aktif harus berasal dari
+  // satu respons backend agar tidak mencampur periode semester dan bulanan.
+  if(!force && cachedPeriodeConfig && cachedPeriodeList && cachedPeriodeList.length > 0) {
     return cachedPeriodeList;
   }
-  
   const res = await safeApi('getPeriodeSPJ', {}, null);
   cachedPeriodeList = Array.isArray(res?.data) ? res.data : [];
+  cachedPeriodeConfig = {
+    frekuensi: String(res?.frekuensi || '').toUpperCase(),
+    tahun: Number(res?.tahun || 0),
+    periode_aktif: String(res?.periode_aktif || '')
+  };
+  window._periodeMasterConfig = cachedPeriodeConfig;
   return cachedPeriodeList;
 }
 
@@ -8856,8 +8754,9 @@ window.initDinasMassOcrPanel = async function(){
     state.selectedPeriode=period;
   }
   if(!period){
-    const detail=$('#massOcrDetail');
-    if(detail)detail.textContent='Pilih periode pada filter Monitoring untuk melihat status OCR.';
+    const summary=$('#massOcrSummary'),detail=$('#massOcrDetail');
+    if(summary)summary.textContent='Periode aktif belum ditetapkan';
+    if(detail)detail.textContent='Tetapkan periode aktif yang sesuai pada menu Periodisasi & Standar. OCR belum dijalankan.';
     return;
   }
   await refreshDinasMassOcrStatus();
@@ -8887,20 +8786,23 @@ window.refreshDinasMassOcrStatus = async function(){
     // Respons status yang datang terlambat untuk periode sebelumnya tidak
     // boleh memperbarui panel setelah pengguna berpindah periode.
     if(String($('#monitoringPeriodSelect')?.value||'')!==period || !$('#dinasMassOcrPanel'))return;
-    const c=r.counts||{},bc=r.bku_counts||{};
-    const queued=Number(c.QUEUED||0)+Number(bc.QUEUED||0);
-    const processing=Number(c.PROCESSING||0)+Number(bc.PROCESSING||0);
-    const done=Number(c.REVIEW_REQUIRED||0)+Number(c.OCR_TEXT_READY||0)+Number(bc.REVIEW_REQUIRED||0)+Number(bc.OCR_TEXT_READY||0);
-    const failed=Number(c.FAILED||0)+Number(c.SOURCE_UNAVAILABLE||0)+Number(c.UNSUPPORTED_FORMAT||0)+Number(c.SUPERSEDED||0)+Number(bc.FAILED||0);
-    summary.textContent=`${done} selesai · ${queued+processing} antrean · ${failed} perlu perhatian`;
+    const target=r.target||{};
+    const queued=Math.max(0,Number(target.queued||0));
+    const processing=Math.max(0,Number(target.processing||0));
+    const done=Math.max(0,Number(target.done||0));
+    const failed=Math.max(0,Number(target.failed||0));
+    const attention=Math.max(0,Number(target.attention||0));
+    const excluded=Object.values(target.excluded_by_status||{}).reduce((a,v)=>a+Number(v||0),0);
+    summary.textContent=`${done} selesai · ${queued+processing} aktif · ${failed} gagal · ${attention} perhatian · ${excluded} dikecualikan`;
     const inv=r.inventory||{},wk=r.worker||{},hb=wk.generic_heartbeat||{};
     const schoolRows=Array.isArray(r.schools)?r.schools:[];
-    const schoolTotal=schoolRows.reduce((n,s)=>n+Number(s.total||0),0);
-    const schoolDone=schoolRows.reduce((n,s)=>n+Number(s.done||0),0);
-    const schoolQueued=schoolRows.reduce((n,s)=>n+Number(s.queued||0),0);
-    const schoolProcessing=schoolRows.reduce((n,s)=>n+Number(s.processing||0),0);
-    const schoolFailed=schoolRows.reduce((n,s)=>n+Number(s.failed||0),0);
-    const target=r.target||{};
+    const schoolTotal=schoolRows.reduce((n,s)=>n+Number(s.ocr_target_total??s.total??0),0);
+    const schoolDone=schoolRows.reduce((n,s)=>n+Number(s.ocr_done??s.done??0),0);
+    const schoolQueued=schoolRows.reduce((n,s)=>n+Number(s.ocr_queued??s.queued??0),0);
+    const schoolProcessing=schoolRows.reduce((n,s)=>n+Number(s.ocr_processing??s.processing??0),0);
+    const schoolFailed=schoolRows.reduce((n,s)=>n+Number(s.ocr_failed??s.failed??0),0);
+    const schoolAttention=schoolRows.reduce((n,s)=>n+Number(s.ocr_attention||0),0);
+    const schoolExcluded=schoolRows.reduce((n,s)=>n+Number(s.ocr_excluded||0),0);
     const targetTotal=Math.max(0,Number(target.total||0));
     const targetDone=Math.max(0,Number(target.done||0));
     const pct=targetTotal?Math.min(100,Math.round(targetDone/targetTotal*100)):0;
@@ -8919,7 +8821,8 @@ window.refreshDinasMassOcrStatus = async function(){
     if(targetTotalEl)targetTotalEl.textContent=Number(target.total||0).toLocaleString('id-ID')+' dokumen';
     if(targetNoteEl)targetNoteEl.textContent=target.note||'Target dihitung dari antrean OCR terindeks.';
     if(etaEl){
-      if(Number(target.remaining||0)===0&&target.inventory_complete)etaEl.textContent='Sudah selesai';
+      if(Number(target.actionable_remaining||0)===0&&target.inventory_complete&&Number(target.failed||0)===0&&Number(target.attention||0)===0)etaEl.textContent='Sudah selesai';
+      else if(Number(target.actionable_remaining||0)===0)etaEl.textContent='Tidak ada antrean aktif';
       else if(Number.isFinite(Number(target.eta_minutes))&&target.eta_minutes!==null){
         const mins=Math.max(0,Number(target.eta_minutes));
         const hours=Math.floor(mins/60),rem=mins%60;
@@ -8957,26 +8860,10 @@ window.refreshDinasMassOcrStatus = async function(){
     if(liveState)liveState.textContent=stopped?'Dihentikan oleh DINAS':paused?'Dijeda oleh DINAS':(processing>0?'OCR sedang membaca dokumen':(wk.stalled?'Worker perlu diperiksa':(inventoryRunning?'Inventarisasi file sedang berjalan':(queued>0?'Antrean tersedia; menunggu worker':(inv.status==='COMPLETED'?'Antrean OCR selesai':'Menunggu pekerjaan OCR')))));
     if(livePct)livePct.textContent=pct+'%';
     if(liveBar){liveBar.style.width=pct+'%';liveBar.setAttribute('aria-valuenow',String(pct));liveBar.style.background=stopped?'#64748b':paused?'#d97706':'#16a34a';}
-    if(liveCounts)liveCounts.innerHTML=`<span><b>${schoolDone.toLocaleString('id-ID')}</b> selesai</span><span><b>${schoolProcessing.toLocaleString('id-ID')}</b> sedang dibaca</span><span><b>${schoolQueued.toLocaleString('id-ID')}</b> menunggu</span><span><b>${Math.max(0,schoolTotal-schoolDone-schoolProcessing-schoolQueued).toLocaleString('id-ID')}</b> di luar target / gagal</span><span><b>${schoolTotal.toLocaleString('id-ID')}</b> total file terindeks</span>`;
+    if(liveCounts)liveCounts.innerHTML=`<span><b>${schoolDone.toLocaleString('id-ID')}</b> selesai</span><span><b>${schoolProcessing.toLocaleString('id-ID')}</b> sedang dibaca</span><span><b>${schoolQueued.toLocaleString('id-ID')}</b> menunggu</span><span><b>${schoolFailed.toLocaleString('id-ID')}</b> gagal</span><span><b>${schoolAttention.toLocaleString('id-ID')}</b> perhatian</span><span><b>${schoolExcluded.toLocaleString('id-ID')}</b> dikecualikan</span><span><b>${schoolTotal.toLocaleString('id-ID')}</b> target OCR</span>`;
     if(liveHint)liveHint.textContent=stopped?'Proses dihentikan. Hasil dan checkpoint tersimpan; tekan Mulai / Lanjutkan untuk meneruskan.':paused?'Proses dijeda. Tidak ada pekerjaan baru yang diambil untuk periode ini.':(wk.stalled?'Antrean belum bergerak dan heartbeat worker tidak baru. Periksa trigger serta log eksekusi.':(processing>0?'Ada dokumen yang sedang diproses. Status diperbarui otomatis setiap 30 detik.':(queued>0?'Antrean tersedia; worker belum tentu sedang membaca pada detik ini.':(inv.status==='COMPLETED'?'Inventaris selesai. Periksa status terminal dan perhatian per sekolah.':'Pilih Mulai / Lanjutkan OCR untuk memulai proses.'))));
     const startBtn=$('#massOcrStartBtn'),pauseBtn=$('#massOcrPauseBtn'),stopBtn=$('#massOcrStopBtn');
-    const startRequestPending=!!window._dinasOcrStartInflight;
-    const workerNeedsAttention=!!wk.stalled;
-    // Antrean yang hanya menunggu worker tidak otomatis mengunci tombol.
-    // Bila heartbeat macet, tombol dapat dipakai untuk meminta lanjut kembali.
-    const backendActivelyWorking=inventoryRunning||processing>0;
-    if(startBtn){
-      startBtn.disabled=startRequestPending||(backendActivelyWorking&&!workerNeedsAttention&&!paused&&!stopped);
-      startBtn.textContent=startRequestPending?'Mengirim perintah OCR…':
-        (workerNeedsAttention?'Coba lanjutkan OCR':
-        (backendActivelyWorking?'OCR sedang berjalan…':
-        (paused||stopped||queued>0?'Mulai / Lanjutkan OCR':'Mulai Pembacaan OCR')));
-      startBtn.title=startRequestPending?'Permintaan OCR sedang dikirim. Jangan klik lagi.':
-        (workerNeedsAttention?'Worker tidak mengirim heartbeat terbaru. Periksa status sebelum melanjutkan.':
-        (backendActivelyWorking?'OCR berjalan di latar belakang. Tidak perlu menekan tombol lagi.':'Mulai atau lanjutkan antrean OCR untuk periode terpilih.'));
-      startBtn.setAttribute('aria-label',startBtn.textContent);
-      if(startRequestPending)startBtn.setAttribute('aria-busy','true');else startBtn.removeAttribute('aria-busy');
-    }
+    if(startBtn)startBtn.disabled=isRunning;
     if(pauseBtn)pauseBtn.disabled=paused||stopped||(!queued&&!processing&&!inventoryRunning);
     if(stopBtn)stopBtn.disabled=stopped||(!isRunning&&!queued&&!processing&&!inventoryRunning);
     const bh=wk.bku_heartbeat||{};
@@ -8992,8 +8879,11 @@ window.refreshDinasMassOcrStatus = async function(){
       const limit=Math.max(25,Number(window._dinasOcrSchoolLimit||25));
       const visibleSchools=schools.slice(0,limit);
       box.innerHTML=schools.length?'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:7px"><b>Progres per sekolah</b><span class="muted" style="font-size:.75rem">'+Math.min(limit,schools.length)+' dari '+schools.length+'</span></div><div style="max-height:220px;overflow:auto">'+visibleSchools.map(s=>{
-        const pct=s.total?Math.round(100*s.done/s.total):0;
-        return `<div style="padding:8px 0;border-bottom:1px solid var(--border,#e5e7eb)"><div style="display:flex;justify-content:space-between;gap:8px;font-size:.84rem"><div><b>${esc(s.nama_sekolah||'Nama sekolah belum ditemukan')}</b><div class="muted" style="font-size:.75rem">NPSN ${esc(s.npsn)}${s.kecamatan?' · '+esc(s.kecamatan):''}</div></div><span>${s.done}/${s.total} selesai · ${s.queued+s.processing} antrean${s.failed?' · '+s.failed+' perhatian':''}</span></div><div style="height:5px;background:#e5e7eb;border-radius:5px;overflow:hidden;margin-top:5px"><div style="height:5px;width:${pct}%;background:#16a34a"></div></div></div>`;
+        const total=Number(s.ocr_target_total??s.total??0),done=Number(s.ocr_done??s.done??0);
+        const queued=Number(s.ocr_queued??s.queued??0),processing=Number(s.ocr_processing??s.processing??0);
+        const failed=Number(s.ocr_failed??s.failed??0),attention=Number(s.ocr_attention||0),excluded=Number(s.ocr_excluded||0);
+        const pct=total?Math.round(100*done/total):0;
+        return `<div style="padding:8px 0;border-bottom:1px solid var(--border,#e5e7eb)"><div style="display:flex;justify-content:space-between;gap:8px;font-size:.84rem"><div><b>${esc(s.nama_sekolah||'Nama sekolah belum ditemukan')}</b><div class="muted" style="font-size:.75rem">NPSN ${esc(s.npsn)}${s.kecamatan?' · '+esc(s.kecamatan):''}</div></div><span>${done}/${total} selesai · ${queued+processing} aktif${failed?' · '+failed+' gagal':''}${attention?' · '+attention+' perhatian':''}${excluded?' · '+excluded+' dikecualikan':''}</span></div><div style="height:5px;background:#e5e7eb;border-radius:5px;overflow:hidden;margin-top:5px"><div style="height:5px;width:${pct}%;background:#16a34a"></div></div></div>`;
       }).join('')+'</div>'+(schools.length>limit?'<button type="button" class="btn btn-sm btn-secondary" style="margin-top:8px" onclick="window.showMoreDinasOcrSchools()">Tampilkan 25 sekolah berikutnya</button>':'')+'<div class="muted" style="font-size:.75rem;margin-top:7px">Selesai = OCR tersimpan; antrean = menunggu/sedang diproses; perhatian = gagal atau format belum didukung. Status ini tidak sama dengan validasi administrasi.</div>':'<div class="muted">Belum ada data progres sekolah.</div>';
     }
   }catch(e){summary.textContent='Status belum tersedia';detail.textContent=errorText(e);}
@@ -9038,30 +8928,16 @@ window._dinasMassOcrPollTimer=setInterval(function(){
 window.startOrResumeDinasMassOcr = async function(){
   const sel=$('#monitoringPeriodSelect'),btn=$('#massOcrStartBtn'),detail=$('#massOcrDetail');
   if(!sel||!sel.value){toast('Pilih periode aktif terlebih dahulu.','warning');return;}
-  // Guard lokal untuk menahan klik berulang selama permintaan start belum dijawab.
-  if(window._dinasOcrStartInflight)return;
   if(!confirm('Mulai atau lanjutkan OCR seluruh dokumen yang sudah diunggah pada periode aktif? Hasil yang sudah tersimpan tidak akan diulang.'))return;
-  const period=String(sel.value);
-  window._dinasOcrStartInflight=true;
-  if(btn){btn.disabled=true;btn.setAttribute('aria-busy','true');btn.textContent='Mengirim perintah OCR…';}
+  btn.disabled=true;btn.textContent='Memulai OCR…';
   try{
-    const r=await api('startDinasMassOcrBackfill',{idPeriode:period});
-    toast('Perintah OCR diterima. Pembacaan berjalan di latar belakang; Anda tidak perlu menekan tombol lagi.','ok');
+    const r=await api('startDinasMassOcrBackfill',{idPeriode:sel.value});
+    toast('OCR seluruh dokumen mulai diproses. Hasil tersimpan dan dapat dilanjutkan kapan saja.','ok');
     const inv=r.inventory||{};
-    if(detail)detail.textContent=`Menyiapkan antrean: ${Number(inv.cursor||0)} dari ${Number(inv.discovered||0)} dokumen diperiksa.`;
+    detail.textContent=`Menyiapkan antrean: ${Number(inv.cursor||0)} dari ${Number(inv.discovered||0)} dokumen diperiksa.`;
     await refreshDinasMassOcrStatus();
-  }catch(e){
-    toast(errorText(e),'error');
-    if(detail)detail.textContent='Perintah OCR belum dapat dikonfirmasi. Perbarui status sebelum mencoba lagi agar tidak membuat permintaan berulang.';
-  }finally{
-    window._dinasOcrStartInflight=false;
-    if(btn&&document.contains(btn)){
-      btn.removeAttribute('aria-busy');
-      // Status berikutnya ditentukan oleh hasil pemantauan backend, bukan
-      // selalu dipaksa kembali ke label awal.
-      await refreshDinasMassOcrStatus();
-    }
-  }
+  }catch(e){toast(errorText(e),'error');}
+  finally{btn.disabled=false;btn.textContent='Mulai / Lanjutkan OCR';}
 };
 
 
@@ -12953,26 +12829,32 @@ async function renderMonitoringGlobalView(mode) {
      <div class="panel" id="globalMonContent">${loading('Memuat data monitoring...')}</div>`;
 
   try {
-    // Kedua sumber ini independen: ambil bersamaan agar halaman tidak menunggu
-    // round-trip periode selesai sebelum meminta konfigurasi periode aktif.
-    const [periods, periodConfig] = await Promise.all([
-      ensurePeriodeMaster(),
-      safeApi('getFrekuensiPenilaianSPJ', {}, {})
-    ]);
+    // Ambil daftar + konfigurasi dari satu endpoint. Filter wajib mengikuti
+    // frekuensi dan tahun yang ditetapkan DINAS, bukan state periode lama.
+    const periods = await ensurePeriodeMaster(true);
+    const periodConfig = window._periodeMasterConfig || {};
     const select = $('#monitoringPeriodSelect');
-    let available = Array.isArray(periods) ? periods : [];
-    const cfgActive=(periodConfig && periodConfig.periode_aktif) || '';
-    if(cfgActive)available=available.filter(x=>String(x.id_periode)===String(cfgActive));
+    const configuredFrequency = String(periodConfig.frekuensi || '').toUpperCase();
+    const configuredYear = Number(periodConfig.tahun || 0);
+    const activeId = String(periodConfig.periode_aktif || '');
+    const matchingPeriods = (Array.isArray(periods) ? periods : []).filter(x =>
+      Number(x.tahun) === configuredYear &&
+      String(x.frekuensi || '').toUpperCase() === configuredFrequency
+    );
+    const activePeriod = matchingPeriods.find(x => String(x.id_periode) === activeId) || null;
+    // Hanya periode aktif yang valid pada frekuensi/tahun berjalan yang boleh
+    // menjadi konteks Monitoring. Pointer aktif lama tidak boleh lolos filter.
+    const available = activePeriod ? [activePeriod] : [];
     if(select){
-      select.innerHTML = available.map(x=>`<option value="${esc(x.id_periode)}">${esc(x.nama_periode||x.id_periode)}${x.tahun?' · '+esc(x.tahun):''}${cfgActive?' · Aktif':''}</option>`).join('');
-      if(!available.length) select.innerHTML = '<option value="">Belum ada periode</option>';
+      select.innerHTML = activePeriod
+        ? `<option value="${esc(activePeriod.id_periode)}">${esc(activePeriod.nama_periode||activePeriod.id_periode)} · Aktif</option>`
+        : `<option value="">Periode aktif ${esc(configuredFrequency||'belum dikonfigurasi')} ${esc(configuredYear||'')} belum ditetapkan</option>`;
     }
     // Base monitoring is period-scoped; do not reuse rows from another period.
     window._cachedGlobalMon = window._cachedGlobalMonGlobal || [];
 
-    let period = String(state.selectedPeriode || (available[0] && available[0].id_periode) || '');
-    if(period && !available.some(x=>String(x.id_periode)===period)) period=String((available[0]||{}).id_periode||'');
-    if(period) state.selectedPeriode=period;
+    const period = activePeriod ? String(activePeriod.id_periode) : '';
+    state.selectedPeriode = period;
     if(select) select.value=period;
 
     if(period){
@@ -12980,7 +12862,14 @@ async function renderMonitoringGlobalView(mode) {
     }else{
       window._monitoringReadinessByNpsn = {};
       window._monitoringReadinessPeriod = '';
+      window._cachedGlobalMon = [];
       renderGlobalMonTable(window._cachedGlobalMon);
+      const contentBox = $('#globalMonContent');
+      if(contentBox) contentBox.innerHTML = msg(
+        activeId
+          ? 'Periode aktif sebelumnya tidak sesuai dengan frekuensi/tahun yang sekarang. Buka menu Periodisasi & Standar, pilih periode semester yang benar, lalu klik Tetapkan Periode Aktif.'
+          : 'Periode semester sudah tersedia, tetapi belum ada periode aktif yang ditetapkan. Buka menu Periodisasi & Standar, pilih Semester 1 atau Semester 2, lalu klik Tetapkan Periode Aktif.'
+      );
     }
     // Panel OCR bersifat tambahan; jangan menahan render monitoring utama.
     if(isDinas() && !pengawasMonitoringView){
@@ -17058,27 +16947,6 @@ body.v219-auth-body{
 .v219-auth-form .secure-check-card.checked .secure-check-copy strong,
 .v219-auth-form .secure-check-card.checked .secure-check-status,
 .v219-auth-form .secure-check-card.checked .secure-check-action{color:#176c49!important}
-
-/* Login request feedback: make the first click immediately visible. */
-.v219-auth-submit[aria-busy="true"],
-.v219-auth-submit:disabled{
-  opacity:.72;
-  cursor:wait;
-  transform:none!important;
-  box-shadow:none!important;
-}
-.login-submitting .v219-auth-submit::before{
-  content:"";
-  display:inline-block;
-  width:13px;height:13px;
-  margin-right:9px;
-  vertical-align:-2px;
-  border:2px solid currentColor;
-  border-right-color:transparent;
-  border-radius:50%;
-  animation:simpelLoginSpin .7s linear infinite;
-}
-@keyframes simpelLoginSpin{to{transform:rotate(360deg)}}
 
 .v219-auth-submit{
   min-height:52px!important;margin-top:10px!important;border-radius:13px!important;
