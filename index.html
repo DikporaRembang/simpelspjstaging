@@ -3695,250 +3695,231 @@ window.openBkuOcrReviewCase=async function(jobId){
   box.innerHTML=loading('Membuka hasil OCR dan bukti sumber...');
   try{
     const r=await api('getQa35BkuStructuredCase',{jobId:jobId});
-    const pages=r.pages||[],validation=r.validation||{};
+    if(!r||!r.success)throw new Error('Data kasus OCR tidak dapat dimuat.');
+    const pages=Array.isArray(r.pages)?r.pages:[],validation=r.validation||{},job=r.job||{},source=r.source||{};
+    const pageCount=Number(job.source_page_count)||0;
+    const processed=Number(job.pages_processed)||0;
+    const seen={};pages.forEach(p=>{const n=Number(p.page_no);if(n>0)seen[n]=p;});
+    const missing=[];
+    for(let n=1;n<=pageCount;n++)if(!seen[n])missing.push(n);
     const pageHtml=pages.map(p=>{
-      const rows=p.rows||[];
-      const pageAction=p.page_no>0?`<div class="form-grid" style="margin-top:10px">
-        <div class="field"><label>Keputusan halaman</label><select id="qa35Decision_${p.page_no}">
-          <option value="PAGE_ACCEPTED_FOR_NEXT_CHECK">Dapat diteruskan ke pemeriksaan berikutnya</option>
-          <option value="PAGE_NEEDS_CORRECTION">Perlu koreksi petugas</option>
-          <option value="PAGE_UNREADABLE">Tidak terbaca</option>
-          <option value="PAGE_WRONG_DOCUMENT">Bukan halaman BKU yang sesuai</option>
-        </select></div>
-        <div class="field"><label>Catatan pemeriksa</label><input id="qa35Note_${p.page_no}" placeholder="Catatan wajib diisi"></div>
-      </div><button class="btn btn-primary btn-sm" type="button" onclick="saveBkuOcrPageReview('${esc(jobId)}','${esc(p.page_job_id)}',${p.page_no})">Simpan pemeriksaan halaman</button>`:'<div class="message warn">Batas halaman belum dapat diverifikasi. Jangan menafsirkan teks gabungan sebagai bukti per halaman.</div>';
-      return `<section class="panel" style="margin-top:12px"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><h3>Halaman ${p.page_no||'Belum terpetakan'}</h3>${badge(p.page_status,p.page_status==='OCR_COMPLETED'?'success':'warning')}</div>
-        <p class="muted">Status review: ${esc(p.review_status||'PENDING_REVIEW')} · ${rows.length} kandidat baris</p>
-        <p><a href="${esc(p.source_page_url)}" target="_blank" rel="noopener">Buka halaman sumber PDF</a></p>
-        ${['PAGE_OCR_FAILED','OCR_FAILED','PAGE_BLANK'].includes(String(p.page_status||''))?`<button class="btn btn-light btn-sm" type="button" onclick="runQa35BkuPageOcr('${esc(jobId)}',${Number(p.page_no)},false)">Ulangi OCR halaman ini</button>`:''}
-        <details><summary>Lihat teks OCR halaman</summary><pre style="white-space:pre-wrap;max-height:320px;overflow:auto">${esc(p.text||'')}</pre></details>
-        ${rows.length?`<div class="table-wrap"><table><thead><tr><th>Baris</th><th>Tanggal</th><th>Uraian kandidat</th><th>Penerimaan</th><th>Pengeluaran</th><th>Saldo</th><th>Status</th></tr></thead><tbody>${rows.map(x=>`<tr><td>${esc(x.row_key)}</td><td>${esc(x.tanggal_transaksi||'-')}</td><td>${esc(x.description_candidate||x.raw_text||'-')}</td><td>${x.penerimaan==null?'Belum terbaca':fmtRupiah(x.penerimaan)}</td><td>${x.pengeluaran==null?'Belum terbaca':fmtRupiah(x.pengeluaran)}</td><td>${x.saldo==null?'Belum terbaca':fmtRupiah(x.saldo)}</td><td>${esc(x.extraction_status)}<details><summary>Koreksi petugas</summary>
-          <select id="qa35Field_${esc(x.row_key)}"><option value="penerimaan">Penerimaan</option><option value="pengeluaran">Pengeluaran</option><option value="saldo">Saldo</option><option value="tanggal_transaksi">Tanggal</option><option value="description_candidate">Uraian</option></select>
-          <input id="qa35Value_${esc(x.row_key)}" placeholder="Nilai koreksi">
-          <input id="qa35Reason_${esc(x.row_key)}" placeholder="Alasan koreksi wajib">
-          <button class="btn btn-light btn-sm" type="button" onclick="saveBkuOcrRowCorrection('${esc(jobId)}','${esc(p.page_job_id)}','${esc(x.row_key)}')">Simpan koreksi</button></details></td></tr>`).join('')}</tbody></table></div>`:''}
-        ${pageAction}</section>`;
+      const pageNo=Number(p.page_no)||0,rows=Array.isArray(p.rows)?p.rows:[];
+      const pageType=String(p.page_metadata?.page_type||'UNKNOWN');
+      const review=String(p.review_status||'PENDING_REVIEW');
+      const reviewDone=review!=='PENDING_REVIEW'&&review!=='';
+      const decisionOptions=[
+        ['PAGE_ACCEPTED_FOR_NEXT_CHECK','Dapat diteruskan ke pemeriksaan berikutnya'],
+        ['PAGE_NEEDS_CORRECTION','Perlu koreksi petugas'],
+        ['PAGE_UNREADABLE','Tidak terbaca'],
+        ['PAGE_WRONG_DOCUMENT','Bukan halaman BKU yang sesuai']
+      ].map(([v,label])=>`<option value="${v}" ${review===v?'selected':''}>${label}</option>`).join('');
+      const pageAction=pageNo>0?`
+        <div class="form-grid" style="margin-top:10px">
+          <div class="field"><label>Keputusan halaman</label>
+            <select id="qa35Decision_${pageNo}">
+              <option value="" ${!reviewDone?'selected':''}>-- Pilih keputusan --</option>${decisionOptions}
+            </select>
+          </div>
+          <div class="field"><label>Catatan pemeriksa</label>
+            <input id="qa35Note_${pageNo}" maxlength="1000" value="${esc(p.review_note||'')}" placeholder="Catatan pemeriksaan wajib diisi">
+          </div>
+        </div>
+        <button class="btn btn-primary btn-sm" type="button"
+          onclick="saveBkuOcrPageReview('${esc(jobId)}','${esc(p.page_job_id)}',${pageNo})">Simpan pemeriksaan halaman</button>
+      `:'<div class="message warn">Nomor halaman tidak valid. Halaman ini tidak dapat dipakai untuk validasi.</div>';
+      const canRetry=pageNo>0&&['PAGE_OCR_FAILED','OCR_FAILED','PAGE_BLANK'].includes(String(p.page_status||''));
+      const rowHtml=rows.length?`<div class="table-wrap"><table class="friendly-table"><thead><tr>
+        <th>Baris</th><th>Tanggal</th><th>Uraian kandidat</th><th>Penerimaan</th><th>Pengeluaran</th><th>Saldo</th><th>Status / Koreksi</th>
+      </tr></thead><tbody>${rows.map(x=>{
+        const key=String(x.row_key||'');
+        return `<tr>
+          <td>${esc(key)}</td><td>${esc(x.tanggal_transaksi||'-')}</td>
+          <td>${esc(x.description_candidate||x.raw_text||'-')}</td>
+          <td>${x.penerimaan==null?'Belum terbaca':fmtRupiah(x.penerimaan)}</td>
+          <td>${x.pengeluaran==null?'Belum terbaca':fmtRupiah(x.pengeluaran)}</td>
+          <td>${x.saldo==null?'Belum terbaca':fmtRupiah(x.saldo)}</td>
+          <td><span>${esc(x.extraction_status||'NEEDS_REVIEW')}</span>
+            <details><summary>Koreksi petugas</summary>
+              <div class="field"><label>Kolom</label><select id="qa35Field_${esc(key)}">
+                <option value="penerimaan">Penerimaan</option><option value="pengeluaran">Pengeluaran</option>
+                <option value="saldo">Saldo</option><option value="tanggal_transaksi">Tanggal</option>
+                <option value="description_candidate">Uraian</option>
+              </select></div>
+              <div class="field"><label>Nilai koreksi</label><input id="qa35Value_${esc(key)}" maxlength="1000" placeholder="Nilai sesuai PDF asli"></div>
+              <div class="field"><label>Alasan koreksi</label><input id="qa35Reason_${esc(key)}" maxlength="1000" placeholder="Alasan wajib diisi"></div>
+              <button class="btn btn-light btn-sm" type="button"
+                onclick="saveBkuOcrRowCorrection('${esc(jobId)}','${esc(p.page_job_id)}','${esc(key)}')">Simpan koreksi</button>
+            </details>
+          </td>
+        </tr>`;
+      }).join('')}</tbody></table></div>`:'<p class="muted">Tidak ada kandidat transaksi pada halaman ini. Pastikan klasifikasi halaman sesuai dengan PDF asli.</p>';
+      return `<section class="panel" style="margin-top:12px">
+        <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center">
+          <h3>Halaman ${pageNo||'Tidak terpetakan'}</h3>
+          <div>${badge(p.page_status||'UNKNOWN',p.page_status==='OCR_COMPLETED'?'success':'warning')} ${badge(pageType,'info')}</div>
+        </div>
+        <p class="muted">Review: ${esc(review)} · ${rows.length} kandidat baris · Percobaan OCR: ${Number(p.attempt_count)||1}</p>
+        <p><a href="${esc(p.source_page_url||source.view_url||'#')}" target="_blank" rel="noopener">Buka halaman sumber PDF</a></p>
+        ${canRetry?`<button class="btn btn-light btn-sm" type="button" onclick="runQa35BkuPageOcr('${esc(jobId)}',${pageNo},false)">Ulangi OCR halaman ini</button>`:''}
+        ${rowHtml}
+        <details><summary>Lihat teks OCR mentah (${Number(p.result_chars||String(p.text||'').length)} karakter)</summary>
+          <pre style="white-space:pre-wrap;max-height:320px;overflow:auto">${esc(p.text||'')}</pre>
+        </details>
+        ${pageAction}
+      </section>`;
     }).join('');
-    const monthHtml=(validation.monthly||[]).map(m=>`<tr><td>${esc(m.month_key)}</td><td>${m.transaction_candidates}</td><td>${fmtRupiah(m.transaction_penerimaan||0)}</td><td>${fmtRupiah(m.transaction_pengeluaran||0)}</td><td>${m.valid?'Lolos':'Perlu pemeriksaan'}</td><td>${esc((m.errors||[]).join(' | '))}</td></tr>`).join('');
-    box.innerHTML=`<div class="panel" style="margin-top:16px"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><h3>Kasus OCR ${esc(jobId)}</h3><p class="muted">${esc(r.source?.file_name||'PDF BKU')} · NPSN ${esc(r.source?.npsn||'')} · ${esc(r.source?.id_periode||'')}</p></div><a class="btn btn-light btn-sm" target="_blank" rel="noopener" href="${esc(r.source?.view_url||'#')}">Buka PDF asli</a></div>
-      <div class="message ${validation.valid?'ok':'warn'}">Validasi kandidat: ${validation.valid?'Lolos pemeriksaan matematis awal':'Belum lolos / perlu review'} · ${validation.total_transaction_candidates||0} kandidat transaksi. Validasi ini belum merupakan penetapan BKU.</div>
-      <div class="table-wrap"><table><thead><tr><th>Bulan</th><th>Kandidat</th><th>Penerimaan</th><th>Pengeluaran</th><th>Status</th><th>Catatan</th></tr></thead><tbody>${monthHtml||'<tr><td colspan="6">Belum ada hasil rekonsiliasi.</td></tr>'}</tbody></table></div>
-      ${pageHtml}
-      <div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="btn btn-primary" type="button" onclick="revalidateBkuOcrJob('${esc(jobId)}')">Jalankan validasi ulang</button></div>
-      <div class="message info" style="margin-top:12px">Data di atas masih staging. Pemeriksaan halaman tidak mengubah transaksi SPJ atau BKU kanonik.</div>
+    const monthHtml=(validation.monthly||[]).map(m=>`<tr><td>${esc(m.month_key)}</td><td>${Number(m.transaction_candidates)||0}</td>
+      <td>${fmtRupiah(m.transaction_penerimaan||0)}</td><td>${fmtRupiah(m.transaction_pengeluaran||0)}</td>
+      <td>${m.valid?'Lolos':'Perlu pemeriksaan'}</td><td>${esc((m.errors||[]).join(' | '))}</td></tr>`).join('');
+    const statusMsg=missing.length
+      ?`Halaman belum tersimpan: ${missing.join(', ')}. OCR belum lengkap.`
+      :`Halaman tersimpan ${processed}/${pageCount}. Semua halaman perlu diperiksa sebelum validasi ulang.`;
+    box.innerHTML=`<div class="panel" style="margin-top:16px">
+      <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-start">
+        <div><h3>Kasus OCR ${esc(jobId)}</h3><p class="muted">${esc(source.file_name||'PDF BKU')} · NPSN ${esc(source.npsn||'')} · ${esc(source.id_periode||'')}</p>
+          <p class="muted">Job: ${esc(job.job_status||'-')} · Struktur: ${esc(job.structured_status||'-')} · Validasi: ${esc(job.validation_status||'-')}</p></div>
+        <a class="btn btn-light btn-sm" target="_blank" rel="noopener" href="${esc(source.view_url||'#')}">Buka PDF asli</a>
+      </div>
+      <div class="message ${validation.valid?'ok':'warn'}">
+        ${validation.valid?'Validasi matematis awal lolos.':'Validasi belum lolos / masih memerlukan review.'}
+        ${Number(validation.total_transaction_candidates)||0} kandidat transaksi. Ini bukan penetapan BKU.
+      </div>
+      <div class="message info">${esc(statusMsg)}</div>
+      <div class="table-wrap"><table class="friendly-table"><thead><tr><th>Bulan</th><th>Kandidat</th><th>Penerimaan</th><th>Pengeluaran</th><th>Status</th><th>Catatan</th></tr></thead>
+        <tbody>${monthHtml||'<tr><td colspan="6">Belum ada hasil rekonsiliasi.</td></tr>'}</tbody></table></div>
+      ${pageHtml||'<div class="message warn">Belum ada hasil OCR per halaman.</div>'}
       <div class="form-actions" style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:12px">
+        <button class="btn btn-primary" type="button" onclick="revalidateBkuOcrJob('${esc(jobId)}')" ${missing.length?'disabled':''}>Validasi ulang setelah semua halaman direview</button>
         <button class="btn btn-light" type="button" onclick="runQa35BkuPageOcr('${esc(jobId)}',0,true)">Proses ulang OCR seluruh halaman</button>
-      </div></div>`;
+      </div>
+      <div class="message info" style="margin-top:12px">Seluruh hasil dan koreksi tetap berada di staging. Tidak ada perubahan pada transaksi SPJ atau BKU kanonik.</div>
+    </div>`;
   }catch(e){box.innerHTML=msg(errorText(e),'error');}
 };
-// QA35 frontend bridge: render the authorized source PDF with PDF.js and send
-// one page image at a time to the staging-only backend endpoint.
-window.runQa35BkuPageOcr = async function(jobId,pageNo,fullRebuild){
-  const box = $('#bkuOcrReviewCaseBody');
-  if(!jobId) return;
 
-  const rebuild = !!fullRebuild;
+// QA35: render only the original PDF in the authorized reviewer browser.
+// PDF.js page count is authoritative for this client rendering pass; backend
+// independently checks PDF bytes when it can identify page objects.
+window.runQa35BkuPageOcr=async function(jobId,pageNo,fullRebuild){
+  const box=$('#bkuOcrReviewCaseBody');
+  if(!jobId)return;
+  const rebuild=!!fullRebuild;
+  const requestedPage=Number(pageNo);
+  if(rebuild&&!confirm('Bangun ulang OCR seluruh halaman dari PDF asli? Hasil OCR lama akan ditandai superseded. Jika sudah ada riwayat review/koreksi, server menolak proses ini. BKU kanonik tidak berubah.'))return;
+  if(!rebuild&&(!Number.isInteger(requestedPage)||requestedPage<1||!confirm('Ulangi OCR halaman '+requestedPage+' dari PDF asli? Hasil tetap berada di staging.')))return;
 
-  if(rebuild && !confirm(
-    'Proses ulang OCR seluruh halaman dari PDF asli? Hasil OCR lama akan ditandai superseded. Jika sudah ada riwayat review/koreksi, server akan menolak proses ini. BKU kanonik tidak berubah.'
-  )) return;
-
-  if(!rebuild && !confirm(
-    'Ulangi OCR halaman '+pageNo+' dari PDF asli? Hasil tetap berada di staging.'
-  )) return;
-
-  const epochAtStart = __sensitiveDataEpoch;
-  const sessionTokenAtStart = String(state.token || '');
-
+  const epochAtStart=__sensitiveDataEpoch;
+  const sessionTokenAtStart=String(state.token||'');
+  let pdf=null;
   try{
-    if(box) box.innerHTML = loading('Memeriksa PDF sumber dan menyiapkan OCR halaman...');
+    if(box)box.innerHTML=loading('Memeriksa dokumen sumber...');
+    const r=await api('getQa35BkuStructuredCase',{jobId:jobId});
+    const src=r.source||{},job=r.job||{};
+    const sourceFileId=String(src.file_id||job.file_id||'').trim();
+    if(!sourceFileId||!src.id_periode||!src.npsn)throw new Error('Metadata sumber tidak lengkap. Backend harus mengirim file_id, id_periode, dan NPSN.');
 
-    const r = await api('getQa35BkuStructuredCase',{jobId:jobId});
-    const src = r.source || {};
-    const job = r.job || {};
-
-    const sourceFileId =
-      src.file_id ||
-      job.file_id ||
-      extractDriveFileIdFromUrl_(src.view_url);
-
-    if(!sourceFileId || !src.id_periode || !src.npsn){
-      throw new Error('Metadata PDF sumber tidak lengkap.');
-    }
-
-    const pdf = await getProtectedPdfDocument_(
-      {
-        file_id: sourceFileId,
-        nama_file: src.file_name,
-        mimeType: 'application/pdf'
-      },
-      {
-        period: src.id_periode,
-        npsn: src.npsn
-      }
+    pdf=await getProtectedPdfDocument_(
+      {file_id:sourceFileId,nama_file:src.file_name||'BKU.pdf',mimeType:'application/pdf'},
+      {period:src.id_periode,npsn:src.npsn}
     );
-
     assertSensitiveSessionCurrent_(epochAtStart,sessionTokenAtStart);
+    const actualCount=Number(pdf&&pdf.numPages)||0;
+    if(!Number.isInteger(actualCount)||actualCount<1||actualCount>100)throw new Error('Jumlah halaman PDF aktual tidak valid (batas sistem 100 halaman).');
 
-    const detectedPageCount = Number(pdf.numPages) || 0;
-    if(!detectedPageCount || detectedPageCount > 100){
-      throw new Error('Jumlah halaman PDF tidak valid (maksimal 100).');
-    }
-
-    let effectivePageCount = 0;
-
+    let effectiveCount;
     if(rebuild){
-      if(box) box.innerHTML = loading('Menyiapkan job OCR per halaman...');
-      await api('prepareQa35BkuPageOcr',{
-        data:{
-          job_id: jobId,
-          page_count: detectedPageCount
-        }
-      });
-      effectivePageCount = detectedPageCount;
+      if(box)box.innerHTML=loading('Menyiapkan staging untuk '+actualCount+' halaman...');
+      const prep=await api('prepareQa35BkuPageOcr',{data:{job_id:jobId,page_count:actualCount}});
+      if(!prep||!prep.success)throw new Error('Backend tidak mengonfirmasi persiapan OCR.');
+      effectiveCount=actualCount;
     }else{
-      effectivePageCount = Number(job.source_page_count) || 0;
-      if(!effectivePageCount){
-        throw new Error('Job belum disiapkan untuk OCR per halaman. Jalankan proses ulang seluruh halaman lebih dulu.');
-      }
-      if(detectedPageCount !== effectivePageCount){
-        throw new Error(
-          'Jumlah halaman PDF saat ini ('+detectedPageCount+
-          ') tidak sama dengan jumlah halaman job ('+effectivePageCount+').'
-        );
-      }
+      effectiveCount=Number(job.source_page_count)||0;
+      if(!effectiveCount)throw new Error('Job belum disiapkan. Jalankan proses ulang OCR seluruh halaman terlebih dahulu.');
+      if(actualCount!==effectiveCount)throw new Error('Jumlah halaman PDF ('+actualCount+') berbeda dari jumlah halaman job ('+effectiveCount+').');
     }
+    const targets=rebuild?Array.from({length:effectiveCount},(_,i)=>i+1):[requestedPage];
+    if(targets.some(n=>!Number.isInteger(n)||n<1||n>effectiveCount))throw new Error('Target halaman berada di luar rentang PDF.');
 
-    const targets = rebuild
-      ? Array.from({length: effectivePageCount}, (_,i) => i + 1)
-      : [Number(pageNo)];
-
-    let completed = 0;
-    const failed = [];
-
+    let completed=0;
+    const failed=[];
     for(const no of targets){
       assertSensitiveSessionCurrent_(epochAtStart,sessionTokenAtStart);
-
-      if(!Number.isInteger(no) || no < 1 || no > effectivePageCount){
-        throw new Error('Nomor halaman tidak valid.');
-      }
-
-      if(box){
-        box.innerHTML = loading(
-          'Merender dan membaca halaman '+no+' dari '+effectivePageCount+'...'
-        );
-      }
-
-      const pg = await pdf.getPage(no);
-      const baseVp = pg.getViewport({scale:1});
-      const scale = Math.min(1.45, 1200 / baseVp.width);
-      const vp = pg.getViewport({scale:scale});
-
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.ceil(vp.width);
-      canvas.height = Math.ceil(vp.height);
-
-      const ctx = canvas.getContext('2d',{alpha:false});
-      if(!ctx) throw new Error('Canvas OCR tidak dapat dibuat.');
-
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(0,0,canvas.width,canvas.height);
-
-      await pg.render({
-        canvasContext: ctx,
-        viewport: vp
-      }).promise;
-
-      const imageBase64 = await _canvasToBase64Jpeg_(canvas, 0.62);
-
-      canvas.width = 1;
-      canvas.height = 1;
-
+      if(box)box.innerHTML=loading('Merender halaman '+no+' dari '+targets.length+'...');
+      const page=await pdf.getPage(no);
+      const base=page.getViewport({scale:1});
+      const scale=Math.min(1.45,1200/Math.max(1,base.width));
+      const viewport=page.getViewport({scale:scale});
+      const canvas=document.createElement('canvas');
+      canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+      const context=canvas.getContext('2d',{alpha:false});
+      if(!context)throw new Error('Canvas OCR tidak dapat dibuat.');
+      context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);
       try{
-        await api('processQa35BkuPageImage',{
-          data:{
-            job_id: jobId,
-            page_no: no,
-            page_count: effectivePageCount,
-            image_base64: imageBase64,
-            mime_type: 'image/jpeg'
-          }
-        });
+        await page.render({canvasContext:context,viewport:viewport}).promise;
+        let imageBase64=await _canvasToBase64Jpeg_(canvas,.62);
+        if(imageBase64.length>1800000){
+          imageBase64=await _canvasToBase64Jpeg_(canvas,.48);
+        }
+        if(imageBase64.length>1800000)throw new Error('Gambar halaman masih terlalu besar setelah kompresi. Turunkan resolusi render.');
+        canvas.width=1;canvas.height=1;
+        const action=rebuild?'processQa35BkuPageImage':'retryQa35BkuPageOcr';
+        await api(action,{data:{job_id:jobId,page_no:no,page_count:effectiveCount,image_base64:imageBase64,mime_type:'image/jpeg'}});
         completed++;
       }catch(pageError){
-        failed.push({
-          page: no,
-          error: errorText(pageError)
-        });
+        canvas.width=1;canvas.height=1;
+        failed.push({page:no,error:errorText(pageError)});
       }
-
-      const done = completed + failed.length;
-      const pct = Math.round(done / targets.length * 100);
-
-      if(box){
-        box.innerHTML = loading(
-          'OCR halaman '+done+'/'+targets.length+' · '+pct+'%'
-        );
-      }
-
-      await new Promise(resolve => setTimeout(resolve,80));
+      const done=completed+failed.length;
+      if(box)box.innerHTML=loading('OCR diproses '+done+'/'+targets.length+' halaman · '+Math.round(done/targets.length*100)+'%');
+      await new Promise(resolve=>setTimeout(resolve,100));
     }
-
     assertSensitiveSessionCurrent_(epochAtStart,sessionTokenAtStart);
-
-    toast(
-      'OCR selesai diproses: '+completed+' berhasil, '+failed.length+' gagal. Hasil tetap staging.',
-      failed.length ? 'warning' : 'ok',
-      8000
-    );
-
+    toast('OCR selesai: '+completed+' berhasil, '+failed.length+' gagal. Semua hasil tetap staging.',failed.length?'warning':'ok',8000);
     await window.openBkuOcrReviewCase(jobId);
     await loadBkuOcrReviewQueue();
-
     if(failed.length){
-      const detail = failed.map(x => 'Halaman '+x.page+': '+x.error).join('\n');
-      console.warn('[QA35_PAGE_OCR_FAILURES]', detail);
-      if(box){
-        box.insertAdjacentHTML(
-          'afterbegin',
-          msg(esc(detail).replace(/\n/g,'<br>'),'warning')
-        );
-      }
+      const detail=failed.map(x=>'Halaman '+x.page+': '+x.error).join('\n');
+      console.warn('[QA35_PAGE_OCR_FAILURES]',detail);
+      const current=$('#bkuOcrReviewCaseBody');
+      if(current)current.insertAdjacentHTML('afterbegin',msg(esc(detail).replace(/\n/g,'<br>'),'warning'));
     }
-
   }catch(e){
-    if(box) box.innerHTML = msg(errorText(e),'error');
-    else toast(errorText(e),'error');
+    if(box)box.innerHTML=msg(errorText(e),'error');else toast(errorText(e),'error');
+  }finally{
+    // PDF.js loading task/document cleanup is best-effort and never masks the OCR result.
+    try{if(pdf&&typeof pdf.destroy==='function')await pdf.destroy();}catch(_){}
   }
 };
 
 window.revalidateBkuOcrJob=async function(jobId){
-  if(!confirm('Jalankan ulang validasi seluruh halaman dan saldo? Hasil tetap tidak akan mengubah BKU kanonik.'))return;
+  if(!confirm('Validasi ulang hanya setelah SEMUA halaman, termasuk cover/halaman kosong, diperiksa dan diterima. Hasil tetap staging dan tidak mengubah BKU kanonik. Lanjutkan?'))return;
   try{
     const r=await api('revalidateQa35BkuOcrJob',{jobId:jobId});
-    toast(r.message||'Validasi ulang selesai.','ok');
+    toast(r.message||'Validasi ulang selesai.',r.validation_status==='PASS'?'ok':'warning',8000);
     await openBkuOcrReviewCase(jobId);
     await loadBkuOcrReviewQueue();
   }catch(e){toast(errorText(e),'error');}
 };
 window.saveBkuOcrRowCorrection=async function(jobId,pageJobId,rowKey){
-  const field=$(`#qa35Field_${rowKey}`)?.value||'';
-  const value=$(`#qa35Value_${rowKey}`)?.value||'';
-  const reason=$(`#qa35Reason_${rowKey}`)?.value||'';
-  if(!value.trim()||!reason.trim()){toast('Nilai dan alasan koreksi wajib diisi.','warning');return;}
+  const field=$(`#qa35Field_${CSS.escape(rowKey)}`)?.value||'';
+  const value=$(`#qa35Value_${CSS.escape(rowKey)}`)?.value||'';
+  const reason=$(`#qa35Reason_${CSS.escape(rowKey)}`)?.value||'';
+  if(!field||!value.trim()||!reason.trim()){toast('Kolom, nilai, dan alasan koreksi wajib diisi.','warning');return;}
   try{
-    await api('saveQa35BkuRowCorrection',{data:{job_id:jobId,page_job_id:pageJobId,row_key:rowKey,field:field,corrected_value:value,reason:reason}});
-    toast('Koreksi staging tersimpan dan tercatat dalam audit trail. BKU kanonik tidak berubah.','ok');
+    const r=await api('saveQa35BkuRowCorrection',{data:{job_id:jobId,page_job_id:pageJobId,row_key:rowKey,field:field,corrected_value:value,reason:reason}});
+    toast(r.message||'Koreksi staging tersimpan.','ok',7000);
     await openBkuOcrReviewCase(jobId);
+    await loadBkuOcrReviewQueue();
   }catch(e){toast(errorText(e),'error');}
 };
 window.saveBkuOcrPageReview=async function(jobId,pageJobId,pageNo){
   const decision=$(`#qa35Decision_${pageNo}`)?.value||'';
   const note=$(`#qa35Note_${pageNo}`)?.value||'';
+  if(!decision){toast('Pilih keputusan halaman terlebih dahulu.','warning');return;}
   if(!note.trim()){toast('Catatan pemeriksaan wajib diisi.','warning');return;}
   try{
-    await api('saveQa35BkuPageReview',{data:{job_id:jobId,page_job_id:pageJobId,page_no:pageNo,decision:decision,note:note}});
-    toast('Pemeriksaan halaman tersimpan dalam audit trail. BKU kanonik tidak berubah.','ok');
+    const r=await api('saveQa35BkuPageReview',{data:{job_id:jobId,page_job_id:pageJobId,page_no:pageNo,decision:decision,note:note}});
+    toast(r.message||'Pemeriksaan halaman tersimpan.','ok',7000);
     await openBkuOcrReviewCase(jobId);
     await loadBkuOcrReviewQueue();
   }catch(e){toast(errorText(e),'error');}
