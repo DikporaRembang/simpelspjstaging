@@ -3733,61 +3733,181 @@ window.openBkuOcrReviewCase=async function(jobId){
 };
 // QA35 frontend bridge: render the authorized source PDF with PDF.js and send
 // one page image at a time to the staging-only backend endpoint.
-window.runQa35BkuPageOcr=async function(jobId,pageNo,fullRebuild){
-  const box=$('#bkuOcrReviewCaseBody');
-  if(!jobId)return;
-  const rebuild=!!fullRebuild;
-  if(rebuild&&!confirm('Proses ulang OCR seluruh halaman dari PDF asli? Hasil OCR lama akan ditandai superseded. Jika sudah ada riwayat review/koreksi, server akan menolak proses ini. BKU kanonik tidak berubah.'))return;
-  if(!rebuild&&!confirm('Ulangi OCR halaman '+pageNo+' dari PDF asli? Hasil tetap berada di staging.'))return;
-  const epochAtStart=__sensitiveDataEpoch,sessionTokenAtStart=String(state.token||'');
+window.runQa35BkuPageOcr = async function(jobId,pageNo,fullRebuild){
+  const box = $('#bkuOcrReviewCaseBody');
+  if(!jobId) return;
+
+  const rebuild = !!fullRebuild;
+
+  if(rebuild && !confirm(
+    'Proses ulang OCR seluruh halaman dari PDF asli? Hasil OCR lama akan ditandai superseded. Jika sudah ada riwayat review/koreksi, server akan menolak proses ini. BKU kanonik tidak berubah.'
+  )) return;
+
+  if(!rebuild && !confirm(
+    'Ulangi OCR halaman '+pageNo+' dari PDF asli? Hasil tetap berada di staging.'
+  )) return;
+
+  const epochAtStart = __sensitiveDataEpoch;
+  const sessionTokenAtStart = String(state.token || '');
+
   try{
-    if(box)box.innerHTML=loading('Memeriksa PDF sumber dan menyiapkan OCR halaman...');
-    const c=await api('getQa35BkuStructuredCase',{jobId:jobId});
-    const src=c.source||{},job=c.job||{},pageCount=Number(job.source_page_count)||0;
-    if(!src.file_id||!src.id_periode||!src.npsn)throw new Error('Metadata PDF sumber tidak lengkap.');
-    if(!pageCount||pageCount>100)throw new Error('Jumlah halaman PDF tidak valid (maksimal 100).');
-    const pdf=await getProtectedPdfDocument_({file_id:src.file_id,nama_file:src.file_name,mimeType:'application/pdf'},{period:src.id_periode,npsn:src.npsn});
-    assertSensitiveSessionCurrent_(epochAtStart,sessionTokenAtStart);
-    if(Number(pdf.numPages)!==pageCount)throw new Error('Jumlah halaman PDF yang dibuka tidak sama dengan jumlah halaman job. OCR dihentikan.');
-    if(rebuild){
-      await api('prepareQa35BkuPageOcr',{data:{job_id:jobId,page_count:pageCount}});
+    if(box) box.innerHTML = loading('Memeriksa PDF sumber dan menyiapkan OCR halaman...');
+
+    const r = await api('getQa35BkuStructuredCase',{jobId:jobId});
+    const src = r.source || {};
+    const job = r.job || {};
+
+    const sourceFileId =
+      src.file_id ||
+      job.file_id ||
+      extractDriveFileIdFromUrl_(src.view_url);
+
+    if(!sourceFileId || !src.id_periode || !src.npsn){
+      throw new Error('Metadata PDF sumber tidak lengkap.');
     }
-    const targets=rebuild?Array.from({length:pageCount},(_,i)=>i+1):[Number(pageNo)];
-    let completed=0,failed=[];
+
+    const pdf = await getProtectedPdfDocument_(
+      {
+        file_id: sourceFileId,
+        nama_file: src.file_name,
+        mimeType: 'application/pdf'
+      },
+      {
+        period: src.id_periode,
+        npsn: src.npsn
+      }
+    );
+
+    assertSensitiveSessionCurrent_(epochAtStart,sessionTokenAtStart);
+
+    const detectedPageCount = Number(pdf.numPages) || 0;
+    if(!detectedPageCount || detectedPageCount > 100){
+      throw new Error('Jumlah halaman PDF tidak valid (maksimal 100).');
+    }
+
+    let effectivePageCount = 0;
+
+    if(rebuild){
+      if(box) box.innerHTML = loading('Menyiapkan job OCR per halaman...');
+      await api('prepareQa35BkuPageOcr',{
+        data:{
+          job_id: jobId,
+          page_count: detectedPageCount
+        }
+      });
+      effectivePageCount = detectedPageCount;
+    }else{
+      effectivePageCount = Number(job.source_page_count) || 0;
+      if(!effectivePageCount){
+        throw new Error('Job belum disiapkan untuk OCR per halaman. Jalankan proses ulang seluruh halaman lebih dulu.');
+      }
+      if(detectedPageCount !== effectivePageCount){
+        throw new Error(
+          'Jumlah halaman PDF saat ini ('+detectedPageCount+
+          ') tidak sama dengan jumlah halaman job ('+effectivePageCount+').'
+        );
+      }
+    }
+
+    const targets = rebuild
+      ? Array.from({length: effectivePageCount}, (_,i) => i + 1)
+      : [Number(pageNo)];
+
+    let completed = 0;
+    const failed = [];
+
     for(const no of targets){
       assertSensitiveSessionCurrent_(epochAtStart,sessionTokenAtStart);
-      if(!Number.isInteger(no)||no<1||no>pageCount)throw new Error('Nomor halaman tidak valid.');
-      if(box)box.innerHTML=loading('Merender dan membaca halaman '+no+' dari '+targets.length+'...');
-      const pg=await pdf.getPage(no),base=pg.getViewport({scale:1});
-      const scale=Math.min(1.45,1200/base.width),vp=pg.getViewport({scale:scale});
-      const canvas=document.createElement('canvas');
-      canvas.width=Math.ceil(vp.width);canvas.height=Math.ceil(vp.height);
-      const ctx=canvas.getContext('2d',{alpha:false});
-      if(!ctx)throw new Error('Canvas OCR tidak dapat dibuat.');
-      ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
-      await pg.render({canvasContext:ctx,viewport:vp}).promise;
-      const imageBase64=await _canvasToBase64Jpeg_(canvas,.62);
-      canvas.width=1;canvas.height=1;
+
+      if(!Number.isInteger(no) || no < 1 || no > effectivePageCount){
+        throw new Error('Nomor halaman tidak valid.');
+      }
+
+      if(box){
+        box.innerHTML = loading(
+          'Merender dan membaca halaman '+no+' dari '+effectivePageCount+'...'
+        );
+      }
+
+      const pg = await pdf.getPage(no);
+      const baseVp = pg.getViewport({scale:1});
+      const scale = Math.min(1.45, 1200 / baseVp.width);
+      const vp = pg.getViewport({scale:scale});
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(vp.width);
+      canvas.height = Math.ceil(vp.height);
+
+      const ctx = canvas.getContext('2d',{alpha:false});
+      if(!ctx) throw new Error('Canvas OCR tidak dapat dibuat.');
+
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+
+      await pg.render({
+        canvasContext: ctx,
+        viewport: vp
+      }).promise;
+
+      const imageBase64 = await _canvasToBase64Jpeg_(canvas, 0.62);
+
+      canvas.width = 1;
+      canvas.height = 1;
+
       try{
-        const action=rebuild?'processQa35BkuPageImage':'retryQa35BkuPageOcr';
-        await api(action,{data:{job_id:jobId,page_no:no,page_count:pageCount,image_base64:imageBase64,mime_type:'image/jpeg'}});
+        await api('processQa35BkuPageImage',{
+          data:{
+            job_id: jobId,
+            page_no: no,
+            page_count: effectivePageCount,
+            image_base64: imageBase64,
+            mime_type: 'image/jpeg'
+          }
+        });
         completed++;
-      }catch(pageError){failed.push({page:no,error:errorText(pageError)});}
-      const pct=Math.round((completed+failed.length)/targets.length*100);
-      if(box)box.innerHTML=loading('OCR halaman '+(completed+failed.length)+'/'+targets.length+' · '+pct+'%');
-      await new Promise(resolve=>setTimeout(resolve,80));
+      }catch(pageError){
+        failed.push({
+          page: no,
+          error: errorText(pageError)
+        });
+      }
+
+      const done = completed + failed.length;
+      const pct = Math.round(done / targets.length * 100);
+
+      if(box){
+        box.innerHTML = loading(
+          'OCR halaman '+done+'/'+targets.length+' · '+pct+'%'
+        );
+      }
+
+      await new Promise(resolve => setTimeout(resolve,80));
     }
+
     assertSensitiveSessionCurrent_(epochAtStart,sessionTokenAtStart);
-    toast('OCR selesai diproses: '+completed+' berhasil, '+failed.length+' gagal. Hasil tetap staging.',''+(failed.length?'warning':'ok'),8000);
-    await openBkuOcrReviewCase(jobId);
+
+    toast(
+      'OCR selesai diproses: '+completed+' berhasil, '+failed.length+' gagal. Hasil tetap staging.',
+      failed.length ? 'warning' : 'ok',
+      8000
+    );
+
+    await window.openBkuOcrReviewCase(jobId);
     await loadBkuOcrReviewQueue();
+
     if(failed.length){
-      const detail=failed.map(x=>'Halaman '+x.page+': '+x.error).join('\n');
-      console.warn('[QA35_PAGE_OCR_FAILURES]',detail);
-      if(box)box.insertAdjacentHTML('afterbegin',msg(esc(detail).replace(/\n/g,'<br>'),'warning'));
+      const detail = failed.map(x => 'Halaman '+x.page+': '+x.error).join('\n');
+      console.warn('[QA35_PAGE_OCR_FAILURES]', detail);
+      if(box){
+        box.insertAdjacentHTML(
+          'afterbegin',
+          msg(esc(detail).replace(/\n/g,'<br>'),'warning')
+        );
+      }
     }
+
   }catch(e){
-    if(box)box.innerHTML=msg(errorText(e),'error');
+    if(box) box.innerHTML = msg(errorText(e),'error');
     else toast(errorText(e),'error');
   }
 };
